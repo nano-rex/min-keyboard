@@ -19,7 +19,10 @@ const MAX_CHENGYU_CANDIDATES: usize = 12;
 const MAX_CANDIDATES: usize = 64;
 const MAX_KEY_LENGTH: usize = 30;
 /// Single characters shown before the words that start with the same pinyin.
-const LEADING_CHARACTERS: usize = 12;
+const LEADING_CHARACTERS: usize = 5;
+/// Common words shown before the hand-written phrases that continue the typed letters.
+const LEADING_WORDS: usize = 6;
+const MAX_PHRASE_COMPLETIONS: usize = 8;
 const MAX_WORD_SUGGESTIONS: usize = 24;
 const MAX_ABBREVIATION_CANDIDATES: usize = 10;
 const LEADING_PIECE_CANDIDATES: usize = 8;
@@ -202,7 +205,14 @@ impl PinyinEngine {
         self.add_fuzzy(&compact, mode, &mut results);
         let mut words: Vec<&Entry> = prefixed(&self.lexicon, &compact, &compact).map(|(_, entry)| entry).collect();
         words.sort_by(|a, b| a.cost.total_cmp(&b.cost));
-        for entry in words.into_iter().take(MAX_WORD_SUGGESTIONS) {
+        let mut words = words.into_iter().take(MAX_WORD_SUGGESTIONS);
+        for entry in words.by_ref().take(LEADING_WORDS) {
+            if let Some(word) = top(entry, mode) {
+                results.add(word);
+            }
+        }
+        self.add_phrase_completions(&compact, mode, &mut results);
+        for entry in words {
             if results.len() >= MAX_CANDIDATES {
                 break;
             }
@@ -272,12 +282,28 @@ impl PinyinEngine {
 
     /// Words typed by their first letters: "lj" -> 了解.
     fn add_abbreviations(&self, compact: &str, mode: ScriptMode, results: &mut Candidates) {
+        // A real syllable ("wo") is a syllable, not the first letters of 玩偶.
+        if self.syllables.contains(compact) {
+            return;
+        }
         for &index in self.chengyu_by_initials.get(compact).into_iter().flatten().take(MAX_CHENGYU_CANDIDATES) {
             results.add(self.chengyu_text(index, mode));
         }
         for &(_, index) in self.abbreviations.get(compact).into_iter().flatten() {
             let (simplified, traditional) = &self.abbreviated[index];
             results.add(if mode == ScriptMode::Traditional { traditional } else { simplified });
+        }
+    }
+
+    /// Hand-written phrases that continue what is typed: "shishi" -> 试试看 (from "shishikan").
+    fn add_phrase_completions(&self, compact: &str, mode: ScriptMode, results: &mut Candidates) {
+        if compact.len() < 2 {
+            return;
+        }
+        let mut phrases: Vec<(&String, &Entry)> = prefixed(&self.shortcuts, compact, compact).collect();
+        phrases.sort_by_key(|(key, _)| key.len());
+        for (_, entry) in phrases.into_iter().take(MAX_PHRASE_COMPLETIONS) {
+            add_all(results, &entry.candidates(mode)[..entry.candidates(mode).len().min(1)]);
         }
     }
 

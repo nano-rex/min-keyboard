@@ -108,7 +108,13 @@ fn pinyin_suggests_words_after_a_syllable() {
     for word in ["时间", "时候", "事情", "是不是"] {
         assert!(shi.iter().position(|c| c == word).is_some_and(|at| at < 30), "{word} missing from {shi:?}");
     }
-    assert_contains("世界", shi);
+    assert_contains("世界", shi.clone());
+    // The strip shows only the first few: words must not wait behind a screenful of characters.
+    for word in ["时候", "事情", "时间"] {
+        assert!(shi.iter().position(|c| c == word).is_some_and(|at| at < 12), "{word} too far in {shi:?}");
+    }
+    let shishi = pinyin.candidates("shishi", ScriptMode::Simplified);
+    assert!(shishi.iter().position(|c| c == "试试看").is_some_and(|at| at < 12), "{shishi:?}");
 }
 
 #[test]
