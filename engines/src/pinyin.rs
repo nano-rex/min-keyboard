@@ -1,7 +1,7 @@
 //! Pinyin to Chinese conversion. Lexicon candidates are stored most frequent first. Input that is
 //! not a single dictionary entry ("woaini") is segmented into the fewest dictionary words.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use crate::{for_each_line, java_split, prefixed, split_candidates, Assets, Candidates};
@@ -16,6 +16,12 @@ const LEXICON_ASSET: &str = "pinyin_lexicon.tsv";
 const SHORTCUTS_ASSET: &str = "pinyin_shortcuts.tsv";
 const MAX_CANDIDATES: usize = 64;
 const MAX_KEY_LENGTH: usize = 30;
+/// Single characters shown before the words that start with the same pinyin.
+const LEADING_CHARACTERS: usize = 12;
+const MAX_WORD_SUGGESTIONS: usize = 24;
+const MAX_ABBREVIATION_CANDIDATES: usize = 10;
+const MAX_FUZZY_CANDIDATES: usize = 16;
+const MAX_FUZZY_VARIANTS: usize = 256;
 
 /// Roughly the token count behind the lexicon frequencies (jieba's dictionary totals ~6e7).
 fn log_corpus_size() -> f64 {
@@ -45,11 +51,23 @@ impl Entry {
 pub struct PinyinEngine {
     lexicon: BTreeMap<String, Entry>,
     shortcuts: BTreeMap<String, Entry>,
+    /// Every valid toneless syllable ("shi", "a"), learned from the lexicon's single characters.
+    syllables: BTreeSet<String>,
+    /// First letters of each syllable ("lj", "nh") to the cheapest words they abbreviate.
+    abbreviations: BTreeMap<String, Vec<(f64, usize)>>,
+    /// Backing words of `abbreviations`: (simplified, traditional) top candidates.
+    abbreviated: Vec<(String, String)>,
 }
 
 impl PinyinEngine {
     pub fn new(assets: &dyn Assets) -> io::Result<Self> {
-        let mut engine = PinyinEngine { lexicon: BTreeMap::new(), shortcuts: BTreeMap::new() };
+        let mut engine = PinyinEngine {
+            lexicon: BTreeMap::new(),
+            shortcuts: BTreeMap::new(),
+            syllables: BTreeSet::new(),
+            abbreviations: BTreeMap::new(),
+            abbreviated: Vec::new(),
+        };
         engine.add_fallback_shortcuts();
         let shortcuts = &mut engine.shortcuts;
         for_each_line(assets, SHORTCUTS_ASSET, |line| {
@@ -66,7 +84,65 @@ impl PinyinEngine {
                 lexicon.insert(normalize(parts[0]), Entry::new(split_candidates(parts[1]), split_candidates(parts[2]), frequency));
             }
         })?;
+        engine.index_syllables();
+        engine.index_abbreviations();
         Ok(engine)
+    }
+
+    fn index_syllables(&mut self) {
+        for (key, entry) in &self.lexicon {
+            if key.len() <= 6 && entry.simplified.first().is_some_and(|c| c.chars().count() == 1) {
+                self.syllables.insert(key.clone());
+            }
+        }
+    }
+
+    /// "liaojie" -> "lj", for words whose syllable count matches their character count.
+    fn index_abbreviations(&mut self) {
+        let mut found: Vec<(String, f64, (String, String))> = Vec::new();
+        for (key, entry) in &self.lexicon {
+            let (Some(simplified), Some(traditional)) = (entry.simplified.first(), entry.traditional.first()) else { continue };
+            let length = simplified.chars().count();
+            // Skip words the corpus never saw: they would only add noise.
+            if entry.cost >= log_corpus_size() - 1.0 || !(2..=8).contains(&length) || key.len() < length * 2 {
+                continue;
+            }
+            let Some(parts) = self.split_syllables(key, Some(length)) else { continue };
+            let initials: String = parts.iter().filter_map(|p| p.chars().next()).collect();
+            found.push((initials, entry.cost, (simplified.clone(), traditional.clone())));
+        }
+        found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        for (initials, cost, words) in found {
+            let list = self.abbreviations.entry(initials).or_default();
+            if list.len() < MAX_ABBREVIATION_CANDIDATES {
+                self.abbreviated.push(words);
+                list.push((cost, self.abbreviated.len() - 1));
+            }
+        }
+    }
+
+    /// Splits toneless pinyin into valid syllables, preferring longer ones. With `count`, the split must have exactly that many.
+    fn split_syllables(&self, text: &str, count: Option<usize>) -> Option<Vec<String>> {
+        fn go(syllables: &BTreeSet<String>, text: &str, count: Option<usize>, out: &mut Vec<String>) -> bool {
+            if text.is_empty() {
+                return count.is_none_or(|c| c == out.len());
+            }
+            if count.is_some_and(|c| out.len() >= c) {
+                return false;
+            }
+            for end in (1..=text.len().min(6)).rev() {
+                if syllables.contains(&text[..end]) {
+                    out.push(text[..end].to_string());
+                    if go(syllables, &text[end..], count, out) {
+                        return true;
+                    }
+                    out.pop();
+                }
+            }
+            false
+        }
+        let mut out = Vec::new();
+        (text.is_ascii() && go(&self.syllables, text, count, &mut out)).then_some(out)
     }
 
     pub fn is_composing_char(ch: char) -> bool {
@@ -89,20 +165,90 @@ impl PinyinEngine {
                 results.add(&sentence);
             }
         }
-        if let Some(exact) = exact {
-            add_all(&mut results, exact.candidates(mode));
-        }
-        for (_, entry) in prefixed(&self.lexicon, &compact, &compact) {
+        // A few single characters, then the common words that start the same way, then more characters.
+        let exact_candidates = exact.map(|entry| entry.candidates(mode)).unwrap_or(&[]);
+        let leading = exact_candidates.len().min(LEADING_CHARACTERS);
+        add_all(&mut results, &exact_candidates[..leading]);
+        self.add_abbreviations(&compact, mode, &mut results);
+        self.add_fuzzy(&compact, mode, &mut results);
+        let mut words: Vec<&Entry> = prefixed(&self.lexicon, &compact, &compact).map(|(_, entry)| entry).collect();
+        words.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+        for entry in words.into_iter().take(MAX_WORD_SUGGESTIONS) {
             if results.len() >= MAX_CANDIDATES {
                 break;
             }
-            add_all(&mut results, entry.candidates(mode));
+            if let Some(word) = top(entry, mode) {
+                results.add(word);
+            }
         }
+        add_all(&mut results, &exact_candidates[leading..]);
         // Single characters for the first syllable, so long input can still be typed piece by piece.
         if let Some(first) = self.first_word(&input, mode) {
             results.add(first);
         }
         results.into_vec(MAX_CANDIDATES)
+    }
+
+    /// Words typed by their first letters: "lj" -> 了解.
+    fn add_abbreviations(&self, compact: &str, mode: ScriptMode, results: &mut Candidates) {
+        for &(_, index) in self.abbreviations.get(compact).into_iter().flatten() {
+            let (simplified, traditional) = &self.abbreviated[index];
+            results.add(if mode == ScriptMode::Traditional { traditional } else { simplified });
+        }
+    }
+
+    /// Fuzzy pinyin: z/zh, c/ch, s/sh, l/n, f/h, r/l and an/ang, en/eng, in/ing are treated as typos of each other.
+    fn add_fuzzy(&self, compact: &str, mode: ScriptMode, results: &mut Candidates) {
+        let Some(parts) = self.split_syllables(compact, None) else { return };
+        let options: Vec<Vec<String>> = parts.iter().map(|p| self.fuzzy_syllables(p)).collect();
+        let mut variants: Vec<Vec<&str>> = vec![Vec::new()];
+        for choices in &options {
+            if variants.len() * choices.len() > MAX_FUZZY_VARIANTS {
+                return;
+            }
+            variants = variants.iter().flat_map(|v| choices.iter().map(move |c| [v.as_slice(), &[c.as_str()]].concat())).collect();
+        }
+        let mut found: Vec<&Entry> = Vec::new();
+        for variant in variants {
+            let key = variant.concat();
+            if key != compact {
+                found.extend(self.lexicon.get(&key));
+            }
+        }
+        found.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+        for entry in found.into_iter().take(MAX_FUZZY_CANDIDATES) {
+            if let Some(word) = top(entry, mode) {
+                results.add(word);
+            }
+        }
+    }
+
+    /// The syllable itself first, then its fuzzy twins that are real syllables.
+    fn fuzzy_syllables(&self, syllable: &str) -> Vec<String> {
+        const INITIALS: [(&str, &str); 6] = [("zh", "z"), ("ch", "c"), ("sh", "s"), ("n", "l"), ("f", "h"), ("r", "l")];
+        const FINALS: [(&str, &str); 3] = [("ang", "an"), ("eng", "en"), ("ing", "in")];
+        let mut initials = vec![syllable.to_string()];
+        for (a, b) in INITIALS {
+            if let Some(rest) = syllable.strip_prefix(a) {
+                initials.push(format!("{b}{rest}"));
+            }
+            if let Some(rest) = syllable.strip_prefix(b) {
+                initials.push(format!("{a}{rest}"));
+            }
+        }
+        let mut all = initials.clone();
+        for base in &initials {
+            for (a, b) in FINALS {
+                if let Some(stem) = base.strip_suffix(a) {
+                    all.push(format!("{stem}{b}"));
+                } else if let Some(stem) = base.strip_suffix(b) {
+                    all.push(format!("{stem}{a}"));
+                }
+            }
+        }
+        let mut seen = BTreeSet::new();
+        all.retain(|s| (s == syllable || self.syllables.contains(s)) && seen.insert(s.clone()));
+        all
     }
 
     /// Splits the input into the most probable sequence of lexicon words (a unigram model) and joins each key's top candidate.

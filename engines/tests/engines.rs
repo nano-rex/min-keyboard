@@ -101,6 +101,58 @@ fn pinyin_ranks_common_characters_first() {
 }
 
 #[test]
+fn pinyin_suggests_words_after_a_syllable() {
+    let pinyin = &all().pinyin;
+    let shi = pinyin.candidates("shi", ScriptMode::Simplified);
+    assert_first("是", shi.clone());
+    for word in ["时间", "时候", "事情", "什么"] {
+        assert!(shi.iter().position(|c| c == word).is_some_and(|at| at < 30), "{word} missing from {shi:?}");
+    }
+    assert_contains("世界", shi);
+}
+
+#[test]
+fn pinyin_abbreviations_by_first_letters() {
+    let pinyin = &all().pinyin;
+    for (typed, expected) in [
+        ("lj", "了解"),
+        ("bd", "不懂"),
+        ("zd", "知道"),
+        ("nh", "你好"),
+        ("mb", "明白"),
+        ("hd", "好的"),
+        ("xs", "先生"),
+        ("sj", "时间"),
+        ("gs", "公司"),
+    ] {
+        assert_first(expected, pinyin.candidates(typed, ScriptMode::Simplified));
+    }
+    assert_first("瞭解", pinyin.candidates("lj", ScriptMode::Traditional));
+    // Words outside the hand-written list come from the lexicon's own syllables.
+    assert_contains("手机", pinyin.candidates("sj", ScriptMode::Simplified));
+    assert_contains("包括", pinyin.candidates("bk", ScriptMode::Simplified));
+    assert_contains("时候", pinyin.candidates("sh", ScriptMode::Simplified));
+}
+
+#[test]
+fn pinyin_fuzzy_matches_confusable_sounds() {
+    let pinyin = &all().pinyin;
+    // z/zh, c/ch, s/sh
+    assert_contains("中国", pinyin.candidates("zongguo", ScriptMode::Simplified));
+    assert_contains("吃饭", pinyin.candidates("cifan", ScriptMode::Simplified));
+    assert_contains("时间", pinyin.candidates("sijian", ScriptMode::Simplified));
+    // an/ang, en/eng, in/ing
+    assert_contains("中文", pinyin.candidates("zhongwen", ScriptMode::Simplified));
+    assert_contains("英文", pinyin.candidates("inwen", ScriptMode::Simplified));
+    assert_contains("真的", pinyin.candidates("zhengde", ScriptMode::Simplified));
+    // l/n, f/h
+    assert_contains("你好", pinyin.candidates("lihao", ScriptMode::Simplified));
+    assert_contains("飞机", pinyin.candidates("huiji", ScriptMode::Simplified));
+    // Exact matches still win.
+    assert_first("你好", pinyin.candidates("nihao", ScriptMode::Simplified));
+}
+
+#[test]
 fn pinyin_segments_sentences() {
     let pinyin = &all().pinyin;
     assert_first("我爱你", pinyin.candidates("woaini", ScriptMode::Simplified));
