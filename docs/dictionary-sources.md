@@ -14,12 +14,14 @@ merges the pinyin sources.
 | `korean_lexicon.tsv` | romanization → Hangul words, most frequent first | FrequencyWords `ko_full.txt`, romanized by the build script |
 | `pinyin_readings.tsv` | Chinese word → pinyin with tone marks, for showing how selected text is read | CC-CEDICT, ranked with the pinyin lexicon |
 | `japanese_readings.tsv` | Japanese word with kanji → kana reading; `食b`-style keys read kanji with a kana ending | the Japanese lexicon and SKK-JISYO.L (okuri-ari entries) |
+| `pinyin_chengyu.tsv` | ~29,500 four-character idioms: full toneless pinyin, Simplified, Traditional, first letters (`yxyy` → 一心一意). Traditional forms come from the pinyin lexicon, else a per-character map voted from it | chinese-xinhua `idiom.json` (words and pinyin), Traditional from the pinyin lexicon |
 | `*_shortcuts.tsv` | hand-written abbreviations and phrases | this project |
 
 ## Licenses
 
 - **FrequencyWords** (Hermit Dave): data under CC BY-SA 4.0, built from OpenSubtitles 2018. <https://github.com/hermitdave/FrequencyWords>
 - **SCOWL** word list (Kevin Atkinson): permissive SCOWL license. <http://wordlist.aspell.net/>
+- **chinese-xinhua** (pwxcoo): MIT, the idiom list. <https://github.com/pwxcoo/chinese-xinhua>
 - **CC-CEDICT**: CC BY-SA 4.0. <https://cc-cedict.org/>
 - **Fcitx5 Pinyin Zhwiki**: Unlicense. <https://github.com/felixonmars/fcitx5-pinyin-zhwiki>
 - **IBus libpinyin wordlist**: GPL-3.0-or-later. <https://github.com/libpinyin/ibus-libpinyin>

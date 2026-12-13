@@ -144,6 +144,19 @@ fn pinyin_suggests_phrases_that_start_with_shi() {
 }
 
 #[test]
+fn pinyin_chengyu_by_full_pinyin_and_first_letters() {
+    let pinyin = &all().pinyin;
+    let simplified = ScriptMode::Simplified;
+    for (typed, expected) in [("yxyy", "一心一意"), ("yffs", "一帆风顺"), ("yifanfeng", "一帆风顺"), ("yifanfengshun", "一帆风顺")] {
+        assert_first(expected, pinyin.candidates(typed, simplified));
+    }
+    assert_contains("發憤圖強", pinyin.candidates("fftq", ScriptMode::Traditional));
+    assert_contains("一帆風順", pinyin.candidates("yffs", ScriptMode::Traditional));
+    assert_contains("画蛇添足", pinyin.candidates("hstz", simplified));
+    assert_contains("守株待兔", pinyin.candidates("szdt", simplified));
+}
+
+#[test]
 fn pinyin_abbreviations_by_first_letters() {
     let pinyin = &all().pinyin;
     for (typed, expected) in [

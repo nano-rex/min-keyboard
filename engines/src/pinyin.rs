@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use crate::{for_each_line, java_split, prefixed, split_candidates, Assets, Candidates};
+use crate::{for_each_line, for_each_line_if_present, java_split, prefixed, split_candidates, Assets, Candidates};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScriptMode {
@@ -14,6 +14,8 @@ pub enum ScriptMode {
 
 const LEXICON_ASSET: &str = "pinyin_lexicon.tsv";
 const SHORTCUTS_ASSET: &str = "pinyin_shortcuts.tsv";
+const CHENGYU_ASSET: &str = "pinyin_chengyu.tsv";
+const MAX_CHENGYU_CANDIDATES: usize = 12;
 const MAX_CANDIDATES: usize = 64;
 const MAX_KEY_LENGTH: usize = 30;
 /// Single characters shown before the words that start with the same pinyin.
@@ -58,6 +60,12 @@ pub struct PinyinEngine {
     abbreviations: BTreeMap<String, Vec<(f64, usize)>>,
     /// Backing words of `abbreviations`: (simplified, traditional) top candidates.
     abbreviated: Vec<(String, String)>,
+    /// Four-character idioms (chengyu): (simplified, traditional).
+    chengyu: Vec<(String, String)>,
+    /// First letters ("yfsf") to indexes into `chengyu`, most common first.
+    chengyu_by_initials: BTreeMap<String, Vec<usize>>,
+    /// Full toneless pinyin ("yifanfengshun") to an index into `chengyu`.
+    chengyu_by_pinyin: BTreeMap<String, usize>,
 }
 
 impl PinyinEngine {
@@ -68,6 +76,9 @@ impl PinyinEngine {
             syllables: BTreeSet::new(),
             abbreviations: BTreeMap::new(),
             abbreviated: Vec::new(),
+            chengyu: Vec::new(),
+            chengyu_by_initials: BTreeMap::new(),
+            chengyu_by_pinyin: BTreeMap::new(),
         };
         engine.add_fallback_shortcuts();
         let shortcuts = &mut engine.shortcuts;
@@ -83,6 +94,17 @@ impl PinyinEngine {
             if parts.len() >= 3 && !normalize(parts[0]).is_empty() {
                 let frequency = parts.get(3).and_then(|f| f.parse().ok()).unwrap_or(0);
                 lexicon.insert(normalize(parts[0]), Entry::new(split_candidates(parts[1]), split_candidates(parts[2]), frequency));
+            }
+        })?;
+        let chengyu = &mut engine.chengyu;
+        let by_initials = &mut engine.chengyu_by_initials;
+        let by_pinyin = &mut engine.chengyu_by_pinyin;
+        for_each_line_if_present(assets, CHENGYU_ASSET, |line| {
+            let parts: Vec<&str> = line.split('\t').collect();
+            if parts.len() >= 4 {
+                chengyu.push((parts[1].to_string(), parts[2].to_string()));
+                by_initials.entry(parts[3].to_string()).or_default().push(chengyu.len() - 1);
+                by_pinyin.insert(parts[0].to_string(), chengyu.len() - 1);
             }
         })?;
         engine.index_syllables();
@@ -160,7 +182,11 @@ impl PinyinEngine {
         if let Some(shortcut) = self.shortcuts.get(&compact) {
             add_all(&mut results, shortcut.candidates(mode));
         }
+        // Typed by first letters, a word list beats a guessed sentence: "yfsf" is 一帆顺风, not a string of rare words.
         let exact = self.lexicon.get(&compact);
+        if exact.is_none() {
+            self.add_abbreviations(&compact, mode, &mut results);
+        }
         if exact.is_none() || input.contains('\'') {
             if let Some(sentence) = self.sentence(&input, mode) {
                 results.add(&sentence);
@@ -170,7 +196,9 @@ impl PinyinEngine {
         let exact_candidates = exact.map(|entry| entry.candidates(mode)).unwrap_or(&[]);
         let leading = exact_candidates.len().min(LEADING_CHARACTERS);
         add_all(&mut results, &exact_candidates[..leading]);
-        self.add_abbreviations(&compact, mode, &mut results);
+        if exact.is_some() {
+            self.add_abbreviations(&compact, mode, &mut results);
+        }
         self.add_fuzzy(&compact, mode, &mut results);
         let mut words: Vec<&Entry> = prefixed(&self.lexicon, &compact, &compact).map(|(_, entry)| entry).collect();
         words.sort_by(|a, b| a.cost.total_cmp(&b.cost));
@@ -182,6 +210,7 @@ impl PinyinEngine {
                 results.add(word);
             }
         }
+        self.add_chengyu_completions(&compact, mode, &mut results);
         add_all(&mut results, &exact_candidates[leading..]);
         // The start of long input, so it can be typed piece by piece: "changshi" offers 长 常 场 尝 …
         // for "chang", and picking one leaves "shi" to be completed (see `consumed`).
@@ -243,9 +272,30 @@ impl PinyinEngine {
 
     /// Words typed by their first letters: "lj" -> 了解.
     fn add_abbreviations(&self, compact: &str, mode: ScriptMode, results: &mut Candidates) {
+        for &index in self.chengyu_by_initials.get(compact).into_iter().flatten().take(MAX_CHENGYU_CANDIDATES) {
+            results.add(self.chengyu_text(index, mode));
+        }
         for &(_, index) in self.abbreviations.get(compact).into_iter().flatten() {
             let (simplified, traditional) = &self.abbreviated[index];
             results.add(if mode == ScriptMode::Traditional { traditional } else { simplified });
+        }
+    }
+
+    fn chengyu_text(&self, index: usize, mode: ScriptMode) -> &str {
+        let (simplified, traditional) = &self.chengyu[index];
+        if mode == ScriptMode::Traditional { traditional } else { simplified }
+    }
+
+    /// Idioms that start with the typed pinyin, once enough is typed to tell them apart.
+    fn add_chengyu_completions(&self, compact: &str, mode: ScriptMode, results: &mut Candidates) {
+        if compact.len() < 4 {
+            return;
+        }
+        for (_, &index) in prefixed(&self.chengyu_by_pinyin, compact, compact).take(MAX_CHENGYU_CANDIDATES) {
+            results.add(self.chengyu_text(index, mode));
+        }
+        if let Some(&index) = self.chengyu_by_pinyin.get(compact) {
+            results.add(self.chengyu_text(index, mode));
         }
     }
 
