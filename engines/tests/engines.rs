@@ -106,9 +106,10 @@ fn pinyin_suggests_words_after_a_syllable() {
     let pinyin = &all().pinyin;
     let shi = pinyin.candidates("shi", ScriptMode::Simplified);
     assert_first("试", shi.clone());
-    // 试 brings the words that start with it, right behind it.
+    // Single characters come first, then the words that start with 试.
+    assert_eq!(&shi[..5], ["试", "是", "事", "时", "使"], "{shi:?}");
     for word in ["试试", "试一下", "试图"] {
-        assert!(shi.iter().position(|c| c == word).is_some_and(|at| at < 14), "{word} not up front in {shi:?}");
+        assert!(shi.iter().position(|c| c == word).is_some_and(|at| at < 20), "{word} not up front in {shi:?}");
     }
     assert!(shi.iter().position(|c| c == "是").is_some_and(|at| at < 18), "{shi:?}");
     for word in ["时间", "时候", "事情", "是不是"] {

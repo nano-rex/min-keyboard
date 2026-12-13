@@ -240,14 +240,6 @@ impl PinyinEngine {
         let mut results = Candidates::default();
         if let Some(shortcut) = self.shortcuts.get(&compact) {
             add_all(&mut results, shortcut.candidates(mode));
-            // A syllable's hand-picked first character brings the words that start with it: 试 -> 试试 试用 试图.
-            if self.syllables.contains(&compact) {
-                if let Some(first) = top(shortcut, mode) {
-                    for word in self.continuations(first, mode).into_iter().take(SHORTCUT_CONTINUATIONS) {
-                        results.add(&word);
-                    }
-                }
-            }
         }
         // "duima" is 对吗 (a word and a question particle), not 对马.
         self.add_particles(&compact, mode, &mut results, true);
@@ -265,6 +257,15 @@ impl PinyinEngine {
         let exact_candidates = exact.map(|entry| entry.candidates(mode)).unwrap_or(&[]);
         let leading = exact_candidates.len().min(LEADING_CHARACTERS);
         add_all(&mut results, &exact_candidates[..leading]);
+        // A syllable's hand-picked first character brings the words that start with it, after the
+        // single characters: 试 是 事 时 使 … 试试 试一下 试图.
+        if self.syllables.contains(&compact) {
+            if let Some(first) = self.shortcuts.get(&compact).and_then(|shortcut| top(shortcut, mode)) {
+                for word in self.continuations(first, mode).into_iter().take(SHORTCUT_CONTINUATIONS) {
+                    results.add(&word);
+                }
+            }
+        }
         self.add_particles(&compact, mode, &mut results, false);
         if exact.is_some() {
             self.add_abbreviations(&compact, mode, &mut results);
