@@ -106,12 +106,23 @@ impl Session {
     }
 
     /// Picks the candidate at `index` in the page shown, as a click does.
-    pub fn click(&mut self, core: &Core, index: usize) -> Option<String> {
+    pub fn click(&mut self, core: &mut Core, index: usize) -> Option<String> {
         let page = core.config.page_size;
         let absolute = self.cursor / page * page + index;
         let text = self.candidates.get(absolute)?.clone();
+        Some(self.pick(core, &text))
+    }
+
+    /// Ends the composition after `text` is picked and returns what to commit. When the pick covered
+    /// only the start of the input ("尝" for "changshi"), the rest stays typed.
+    fn pick(&mut self, core: &mut Core, text: &str) -> String {
+        let (committed, rest) = core.dictionaries.resolve(core.language, &self.input, text);
         self.clear();
-        Some(text)
+        if !rest.is_empty() {
+            self.input = rest;
+            self.refresh(core);
+        }
+        committed
     }
 
     fn refresh(&mut self, core: &mut Core) {
@@ -342,7 +353,7 @@ impl Session {
                 let index = self.cursor / page * page + digit as usize - 1;
                 if digit as usize <= page {
                     if let Some(text) = self.candidates.get(index).cloned() {
-                        self.clear();
+                        let text = self.pick(core, &text);
                         return Outcome::handled(text);
                     }
                 }
@@ -472,7 +483,7 @@ mod tests {
         assert_eq!(type_text(&mut s, &mut core, "2"), second);
         type_text(&mut s, &mut core, "wo");
         let third = s.view(&core).candidates[2].clone();
-        assert_eq!(s.click(&core, 2), Some(third));
+        assert_eq!(s.click(&mut core, 2), Some(third));
         assert_eq!(type_text(&mut s, &mut core, "woaini,"), "我爱你，");
         assert_eq!(type_text(&mut s, &mut core, "abc"), "");
         assert_eq!(s.key(&mut core, RETURN, 0), Outcome::handled("abc".into()));

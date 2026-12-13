@@ -248,6 +248,19 @@ impl Dictionaries {
         self.candidates(language, "");
     }
 
+    /// What picking `candidate` commits and the input left to convert (Chinese pinyin only).
+    pub fn resolve(&mut self, language: Language, input: &str, candidate: &str) -> (String, String) {
+        let assets = &self.assets;
+        let mode = match language {
+            Language::Simplified => ScriptMode::Simplified,
+            Language::Traditional => ScriptMode::Traditional,
+            _ => return (candidate.to_string(), String::new()),
+        };
+        load(&mut self.pinyin, "pinyin", || PinyinEngine::new(assets))
+            .map(|e| e.resolve(input, candidate, mode))
+            .unwrap_or_else(|| (candidate.to_string(), String::new()))
+    }
+
     pub fn candidates(&mut self, language: Language, input: &str) -> Vec<String> {
         let assets = &self.assets;
         let result = match language {

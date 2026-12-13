@@ -440,6 +440,14 @@ impl Engines {
         })
     }
 
+    /// What picking `candidate` commits and what is left to convert ("shi" after picking 尝 for "changshi").
+    pub fn resolve(&self, mode: Mode, script: ScriptMode, input: &str, candidate: &str) -> (String, String) {
+        match mode {
+            Mode::Chinese => self.pinyin(true).map(|e| e.resolve(input, candidate, script)).unwrap_or_default(),
+            _ => (candidate.to_string(), String::new()),
+        }
+    }
+
     fn auto_correction(&self, mode: Mode, typed: &str) -> Option<String> {
         self.latin(mode, true)?.auto_correction(typed)
     }
@@ -1464,8 +1472,15 @@ impl Keyboard {
     }
 
     fn commit_candidate(&mut self, candidate: &str, editor: &mut dyn Editor, host: &mut dyn Host) {
-        let text = if self.mode.is_latin() { match_case(candidate, &self.composing, self.shift) } else { candidate.to_string() };
+        let (resolved, rest) = self.engines.resolve(self.mode, self.script, &self.composing, candidate);
+        let text = if self.mode.is_latin() { match_case(candidate, &self.composing, self.shift) } else { resolved };
         editor.commit_text(&text);
+        if !rest.is_empty() {
+            // A leading piece was picked: the rest stays typed and gets its own suggestions.
+            self.composing = rest;
+            self.schedule_refresh(host);
+            return;
+        }
         self.clear_composing(host);
         if self.settings.auto_space && self.mode.is_latin() {
             editor.commit_text(" ");

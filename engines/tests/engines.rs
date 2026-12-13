@@ -112,6 +112,35 @@ fn pinyin_suggests_words_after_a_syllable() {
 }
 
 #[test]
+fn pinyin_picking_a_leading_piece_keeps_the_rest() {
+    let pinyin = &all().pinyin;
+    let simplified = ScriptMode::Simplified;
+    let candidates = pinyin.candidates("changshi", simplified);
+    assert_first("尝试", candidates.clone());
+    assert_contains("尝", candidates);
+    let resolve = |input, candidate| pinyin.resolve(input, candidate, simplified);
+    assert_eq!(resolve("changshi", "尝"), ("尝".into(), "shi".into()));
+    assert_eq!(resolve("changshi", "尝试"), ("尝试".into(), "".into()));
+    assert_eq!(resolve("chang'shi", "尝"), ("尝".into(), "shi".into()));
+    assert_eq!(resolve("shi", "时间"), ("时间".into(), "".into()));
+    assert_eq!(resolve("woaini", "我爱你"), ("我爱你".into(), "".into()));
+    assert_eq!(resolve("woaini", "我"), ("我".into(), "aini".into()));
+    // The end of the input: "shi" suggestions are offered for "changshi" too.
+    assert_contains("是", pinyin.candidates("changshi", simplified));
+    assert_eq!(resolve("changshi", "是"), ("长是".into(), "".into()));
+}
+
+#[test]
+fn pinyin_suggests_phrases_that_start_with_shi() {
+    let pinyin = &all().pinyin;
+    for (typed, expected) in [("shishi", "试试"), ("shishikan", "试试看"), ("shixia", "试下"), ("shiyixia", "试一下")] {
+        assert_first(expected, pinyin.candidates(typed, ScriptMode::Simplified));
+    }
+    assert_contains("实施", pinyin.candidates("shishi", ScriptMode::Simplified));
+    assert_first("試一下", pinyin.candidates("shiyixia", ScriptMode::Traditional));
+}
+
+#[test]
 fn pinyin_abbreviations_by_first_letters() {
     let pinyin = &all().pinyin;
     for (typed, expected) in [

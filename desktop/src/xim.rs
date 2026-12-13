@@ -426,8 +426,8 @@ impl Server {
                 let index = self.popup.popup.as_ref().and_then(|p| p.hit(px, py));
                 if let (Some(index), Some(focus)) = (index, self.focus) {
                     let text = {
-                        let core = lock(&self.core);
-                        self.session.click(&core, index)
+                        let mut core = lock(&self.core);
+                        self.session.click(&mut core, index)
                     };
                     if let Some(text) = text {
                         self.commit(focus, &text)?;

@@ -20,6 +20,7 @@ const MAX_KEY_LENGTH: usize = 30;
 const LEADING_CHARACTERS: usize = 12;
 const MAX_WORD_SUGGESTIONS: usize = 24;
 const MAX_ABBREVIATION_CANDIDATES: usize = 10;
+const LEADING_PIECE_CANDIDATES: usize = 8;
 const MAX_FUZZY_CANDIDATES: usize = 16;
 const MAX_FUZZY_VARIANTS: usize = 256;
 
@@ -182,11 +183,62 @@ impl PinyinEngine {
             }
         }
         add_all(&mut results, &exact_candidates[leading..]);
-        // Single characters for the first syllable, so long input can still be typed piece by piece.
+        // The start of long input, so it can be typed piece by piece: "changshi" offers 长 常 场 尝 …
+        // for "chang", and picking one leaves "shi" to be completed (see `consumed`).
+        self.add_leading_pieces(&compact, mode, &mut results);
         if let Some(first) = self.first_word(&input, mode) {
             results.add(first);
         }
         results.into_vec(MAX_CANDIDATES)
+    }
+
+    /// What picking `candidate` commits and what input is still left to convert.
+    /// Candidates of the leading syllables ("尝" for "changshi") leave the rest ("shi"). Candidates
+    /// of the trailing syllables ("是") get the best guess for the start ("长") in front of them.
+    /// Anything else uses all of the input.
+    pub fn resolve(&self, raw_input: &str, candidate: &str, mode: ScriptMode) -> (String, String) {
+        let compact = normalize(raw_input).replace('\'', "");
+        let has = |key: &str| self.lexicon.get(key).is_some_and(|entry| entry.candidates(mode).iter().any(|c| c == candidate));
+        if let Some(used) = (1..=compact.len()).rev().find(|&k| has(&compact[..k])) {
+            return (candidate.to_string(), compact[used..].to_string());
+        }
+        if let Some(parts) = self.split_syllables(&compact, None) {
+            let mut start = 0;
+            for part in &parts[..parts.len().saturating_sub(1)] {
+                start += part.len();
+                if has(&compact[start..]) {
+                    if let Some((_, head)) = self.segment(&compact[..start], mode, false, None) {
+                        return (head + candidate, String::new());
+                    }
+                }
+            }
+        }
+        (candidate.to_string(), String::new())
+    }
+
+    /// Candidates for the start ("chang") and the end ("shi") of long input.
+    fn add_leading_pieces(&self, compact: &str, mode: ScriptMode, results: &mut Candidates) {
+        let Some(parts) = self.split_syllables(compact, None) else { return };
+        let mut end = compact.len();
+        for part in parts.iter().rev() {
+            end -= part.len();
+            if end == 0 {
+                break;
+            }
+            self.add_piece(&compact[..end], mode, results);
+        }
+        let mut start = 0;
+        for part in &parts[..parts.len().saturating_sub(1)] {
+            start += part.len();
+            self.add_piece(&compact[start..], mode, results);
+        }
+    }
+
+    fn add_piece(&self, key: &str, mode: ScriptMode, results: &mut Candidates) {
+        if let Some(entry) = self.lexicon.get(key) {
+            let shown = entry.candidates(mode);
+            add_all(results, &shown[..shown.len().min(LEADING_PIECE_CANDIDATES)]);
+        }
     }
 
     /// Words typed by their first letters: "lj" -> 了解.
