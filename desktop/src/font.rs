@@ -666,11 +666,11 @@ mod tests {
         let bitmap = font.rasterize(glyph, 24.0 / font.units_per_em);
         assert!(bitmap.width > 5 && bitmap.height > 10);
         assert!(bitmap.top > 10, "A stands on the baseline");
-        assert!(bitmap.coverage.iter().any(|&c| c == 255));
+        assert!(bitmap.coverage.contains(&255));
         let mut fonts = Fonts::new(vec![font], 24.0);
         let mut canvas = Canvas::new(100, 40, 0xffff_ffff);
         let end = canvas.text(&mut fonts, 4.0, 30, "Ab", 0xff00_0000);
         assert!(end > 20.0);
-        assert!(canvas.pixels.iter().any(|&p| p == 0xff00_0000));
+        assert!(canvas.pixels.contains(&0xff00_0000));
     }
 }

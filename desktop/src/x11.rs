@@ -373,7 +373,7 @@ impl X11 {
     }
 
     /// Converts a point in `window` to root coordinates.
-    pub fn to_root(&mut self, window: u32, x: i16, y: i16) -> io::Result<(i32, i32)> {
+    pub fn root_position(&mut self, window: u32, x: i16, y: i16) -> io::Result<(i32, i32)> {
         let seq = self.send(Request::new(40, 0).u32(window).u32(self.setup.root).i16(x).i16(y))?;
         let reply = self.reply(seq)?;
         Ok((i32::from(i16_at(&reply, 12)), i32::from(i16_at(&reply, 14))))

@@ -844,12 +844,12 @@ impl Server {
         let line = self.fonts.line_height() as i32;
         let (x, y) = match spot {
             Some((sx, sy)) => {
-                let (rx, ry) = self.x.to_root(window, sx, sy)?;
+                let (rx, ry) = self.x.root_position(window, sx, sy)?;
                 (rx, ry + line / 4)
             }
             None => {
                 let (_, height) = self.x.geometry(window)?;
-                let (rx, ry) = self.x.to_root(window, 0, height.min(i16::MAX as u16) as i16)?;
+                let (rx, ry) = self.x.root_position(window, 0, height.min(i16::MAX as u16) as i16)?;
                 (rx, ry + 2)
             }
         };
