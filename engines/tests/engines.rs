@@ -137,6 +137,9 @@ fn pinyin_suggests_phrases_that_start_with_shi() {
         assert_first(expected, pinyin.candidates(typed, ScriptMode::Simplified));
     }
     assert_contains("实施", pinyin.candidates("shishi", ScriptMode::Simplified));
+    for (typed, expected) in [("kankan", "看看"), ("kanyixia", "看一下"), ("xiangyixiang", "想一想"), ("tingtingkan", "听听看"), ("xiexie", "谢谢"), ("hehe", "呵呵")] {
+        assert_first(expected, pinyin.candidates(typed, ScriptMode::Simplified));
+    }
     assert_first("試一下", pinyin.candidates("shiyixia", ScriptMode::Traditional));
 }
 
