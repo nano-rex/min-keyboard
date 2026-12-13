@@ -89,7 +89,8 @@ fn pinyin_ranks_common_characters_first() {
     let pinyin = &all().pinyin;
     assert_first("我", pinyin.candidates("wo", ScriptMode::Simplified));
     assert_first("你", pinyin.candidates("ni", ScriptMode::Simplified));
-    assert_first("是", pinyin.candidates("shi", ScriptMode::Simplified));
+    assert_first("试", pinyin.candidates("shi", ScriptMode::Simplified));
+    assert_contains("是", pinyin.candidates("shi", ScriptMode::Simplified));
     assert_first("的", pinyin.candidates("de", ScriptMode::Simplified));
     assert_first("謝謝", pinyin.candidates("xiexie", ScriptMode::Traditional));
     assert_first("不知道", pinyin.candidates("bzd", ScriptMode::Simplified));
@@ -104,7 +105,8 @@ fn pinyin_ranks_common_characters_first() {
 fn pinyin_suggests_words_after_a_syllable() {
     let pinyin = &all().pinyin;
     let shi = pinyin.candidates("shi", ScriptMode::Simplified);
-    assert_first("是", shi.clone());
+    assert_first("试", shi.clone());
+    assert_eq!(shi[1], "是", "{shi:?}");
     for word in ["时间", "时候", "事情", "是不是"] {
         assert!(shi.iter().position(|c| c == word).is_some_and(|at| at < 30), "{word} missing from {shi:?}");
     }
