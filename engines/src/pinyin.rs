@@ -17,8 +17,9 @@ const SHORTCUTS_ASSET: &str = "pinyin_shortcuts.tsv";
 const CHENGYU_ASSET: &str = "pinyin_chengyu.tsv";
 const MAX_CHENGYU_CANDIDATES: usize = 12;
 const MAX_CONTINUATIONS: usize = 40;
+const SHORTCUT_CONTINUATIONS: usize = 12;
 /// Cost given to hand-written phrases and idioms when ranking what may follow a word.
-const PHRASE_COST: f64 = 6.0;
+const PHRASE_COST: f64 = 11.0;
 const IDIOM_COST: f64 = 12.0;
 const MAX_CANDIDATES: usize = 64;
 const MAX_KEY_LENGTH: usize = 30;
@@ -238,6 +239,14 @@ impl PinyinEngine {
         let mut results = Candidates::default();
         if let Some(shortcut) = self.shortcuts.get(&compact) {
             add_all(&mut results, shortcut.candidates(mode));
+            // A syllable's hand-picked first character brings the words that start with it: 试 -> 试试 试用 试图.
+            if self.syllables.contains(&compact) {
+                if let Some(first) = top(shortcut, mode) {
+                    for word in self.continuations(first, mode).into_iter().take(SHORTCUT_CONTINUATIONS) {
+                        results.add(&word);
+                    }
+                }
+            }
         }
         // Typed by first letters, a word list beats a guessed sentence: "yfsf" is 一帆顺风, not a string of rare words.
         let exact = self.lexicon.get(&compact);
