@@ -16,6 +16,7 @@ const LEXICON_ASSET: &str = "pinyin_lexicon.tsv";
 const SHORTCUTS_ASSET: &str = "pinyin_shortcuts.tsv";
 const CHENGYU_ASSET: &str = "pinyin_chengyu.tsv";
 const MAX_CHENGYU_CANDIDATES: usize = 12;
+const PARTICLE_BASES: usize = 5;
 const MAX_CONTINUATIONS: usize = 40;
 const SHORTCUT_CONTINUATIONS: usize = 12;
 /// Cost given to hand-written phrases and idioms when ranking what may follow a word.
@@ -248,6 +249,8 @@ impl PinyinEngine {
                 }
             }
         }
+        // "duima" is 对吗 (a word and a question particle), not 对马.
+        self.add_particles(&compact, mode, &mut results, true);
         // Typed by first letters, a word list beats a guessed sentence: "yfsf" is 一帆顺风, not a string of rare words.
         let exact = self.lexicon.get(&compact);
         if exact.is_none() {
@@ -262,6 +265,7 @@ impl PinyinEngine {
         let exact_candidates = exact.map(|entry| entry.candidates(mode)).unwrap_or(&[]);
         let leading = exact_candidates.len().min(LEADING_CHARACTERS);
         add_all(&mut results, &exact_candidates[..leading]);
+        self.add_particles(&compact, mode, &mut results, false);
         if exact.is_some() {
             self.add_abbreviations(&compact, mode, &mut results);
         }
@@ -367,6 +371,30 @@ impl PinyinEngine {
         phrases.sort_by_key(|(key, _)| key.len());
         for (_, entry) in phrases.into_iter().take(MAX_PHRASE_COMPLETIONS) {
             add_all(results, &entry.candidates(mode)[..entry.candidates(mode).len().min(1)]);
+        }
+    }
+
+    /// A word with a sentence-final particle: duima -> 对吗, haoba -> 好吧, xingne -> 行呢.
+    /// 吗 goes in front (it is what "…ma" nearly always means); 吧 and 呢 follow the first candidates.
+    fn add_particles(&self, compact: &str, mode: ScriptMode, results: &mut Candidates, front: bool) {
+        let traditional = mode == ScriptMode::Traditional;
+        for (suffix, simplified, particle, is_front) in [("ma", "吗", if traditional { "嗎" } else { "吗" }, true), ("ba", "吧", "吧", false), ("ne", "呢", "呢", false)] {
+            let _ = simplified;
+            if is_front != front {
+                continue;
+            }
+            let Some(base) = compact.strip_suffix(suffix).filter(|b| b.len() >= 2) else { continue };
+            let mut words: Vec<&str> = Vec::new();
+            if let Some(first) = self.shortcuts.get(base).and_then(|entry| top(entry, mode)) {
+                words.push(first);
+            }
+            if let Some(entry) = self.lexicon.get(base) {
+                words.extend(entry.candidates(mode).iter().take(PARTICLE_BASES).map(String::as_str));
+            }
+            let mut seen = BTreeSet::new();
+            for word in words.into_iter().filter(|w| seen.insert(*w)).take(PARTICLE_BASES) {
+                results.add(&format!("{word}{particle}"));
+            }
         }
     }
 

@@ -184,6 +184,24 @@ fn pinyin_suggests_words_that_follow() {
 }
 
 #[test]
+fn pinyin_words_with_a_final_particle() {
+    let pinyin = &all().pinyin;
+    let simplified = ScriptMode::Simplified;
+    assert_first("对吗", pinyin.candidates("duima", simplified));
+    assert_first("好吗", pinyin.candidates("haoma", simplified));
+    assert_contains("行吗", pinyin.candidates("xingma", simplified));
+    assert_contains("是吗", pinyin.candidates("shima", simplified));
+    assert_contains("试吗", pinyin.candidates("shima", simplified));
+    assert_first("對嗎", pinyin.candidates("duima", ScriptMode::Traditional));
+    assert_contains("好吧", pinyin.candidates("haoba", simplified));
+    assert_contains("行呢", pinyin.candidates("xingne", simplified));
+    assert_first("可以吗", pinyin.candidates("keyima", simplified));
+    // The particle alone and real words are untouched.
+    assert_first("吗", pinyin.candidates("ma", simplified));
+    assert_contains("号码", pinyin.candidates("haoma", simplified));
+}
+
+#[test]
 fn pinyin_abbreviations_by_first_letters() {
     let pinyin = &all().pinyin;
     for (typed, expected) in [
