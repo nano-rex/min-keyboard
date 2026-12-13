@@ -440,6 +440,14 @@ impl Engines {
         })
     }
 
+    /// Words that may follow `text` (Chinese modes only); `None` while the dictionary is still loading.
+    pub fn continuations(&self, mode: Mode, script: ScriptMode, text: &str, block: bool) -> Option<Vec<String>> {
+        match mode {
+            Mode::Chinese | Mode::ChineseBopomofo => Some(self.pinyin(block)?.continuations(text, script)),
+            _ => Some(Vec::new()),
+        }
+    }
+
     /// What picking `candidate` commits and what is left to convert ("shi" after picking 尝 for "changshi").
     pub fn resolve(&self, mode: Mode, script: ScriptMode, input: &str, candidate: &str) -> (String, String) {
         match mode {
@@ -916,6 +924,8 @@ pub struct Keyboard {
     width: f32,
 
     composing: String,
+    /// The Chinese text just picked, which the suggestions on the strip continue.
+    follow: String,
     candidates: Vec<String>,
     candidates_dirty: bool,
     seen_generation: u64,
@@ -968,6 +978,7 @@ impl Keyboard {
             scaled_density,
             width: 0.0,
             composing: String::new(),
+            follow: String::new(),
             candidates: Vec::new(),
             candidates_dirty: true,
             seen_generation: 0,
@@ -1073,6 +1084,7 @@ impl Keyboard {
             self.engines.preload(self.mode);
         }
         self.composing.clear();
+        self.follow.clear();
         self.shift = Shift::Off;
         self.rebuild();
         self.schedule_refresh(host);
@@ -1249,6 +1261,10 @@ impl Keyboard {
         if !editor.connected() {
             return;
         }
+        if !self.follow.is_empty() {
+            self.follow.clear();
+            self.schedule_refresh(host);
+        }
         match key {
             KEY_SHIFT => {
                 let double_tap = self.shift_tapped.is_some_and(|at| at.elapsed().as_millis() < DOUBLE_TAP_MS);
@@ -1317,6 +1333,7 @@ impl Keyboard {
             self.finish_composing(editor, host);
         }
         let height = self.height();
+        self.follow.clear();
         self.mode = next;
         self.engines.preload(next);
         self.rebuild();
@@ -1474,12 +1491,20 @@ impl Keyboard {
     fn commit_candidate(&mut self, candidate: &str, editor: &mut dyn Editor, host: &mut dyn Host) {
         let (resolved, rest) = self.engines.resolve(self.mode, self.script, &self.composing, candidate);
         let text = if self.mode.is_latin() { match_case(candidate, &self.composing, self.shift) } else { resolved };
+        if self.composing.is_empty() && !self.follow.is_empty() {
+            // A word that continues the one just picked replaces it: 试 -> 试用.
+            editor.delete_before(self.follow.chars().count() as i32);
+        }
         editor.commit_text(&text);
+        self.follow.clear();
         if !rest.is_empty() {
             // A leading piece was picked: the rest stays typed and gets its own suggestions.
             self.composing = rest;
             self.schedule_refresh(host);
             return;
+        }
+        if matches!(self.mode, Mode::Chinese | Mode::ChineseBopomofo) {
+            self.follow = text;
         }
         self.clear_composing(host);
         if self.settings.auto_space && self.mode.is_latin() {
@@ -1523,6 +1548,9 @@ impl Keyboard {
 
     /// The engine's candidates; the katakana key puts the katakana spelling first.
     fn fetch_candidates(&self, block: bool) -> Option<Vec<String>> {
+        if self.composing.is_empty() && !self.follow.is_empty() {
+            return self.engines.continuations(self.mode, self.script, &self.follow, block);
+        }
         let mut candidates = self.engines.candidates(self.mode, self.script, &self.composing, block)?;
         if self.kana_keys() && self.katakana && !self.composing.is_empty() {
             let katakana = self.composing_preview();
@@ -2898,6 +2926,29 @@ mod tests {
         kb.set_mode(Mode::English, &mut editor, &mut host);
         type_text(&mut kb, " teh ", &mut editor);
         assert_eq!(editor.text, "한국 teh ");
+    }
+
+    #[test]
+    fn pinyin_suggests_words_that_follow_a_picked_one() {
+        let mut kb = keyboard();
+        let mut editor = FakeEditor::default();
+        let mut host = FakeHost::default();
+        kb.set_mode(Mode::Chinese, &mut editor, &mut host);
+        type_text(&mut kb, "shi", &mut editor);
+        kb.refresh_candidates();
+        kb.commit_candidate("试", &mut editor, &mut host);
+        assert_eq!(editor.text, "试");
+        kb.refresh_candidates();
+        assert!(kb.candidates.iter().any(|c| c == "试用"), "{:?}", kb.candidates);
+        // Picking a continuation replaces the word, and suggestions go on from the new one.
+        kb.commit_candidate("试试", &mut editor, &mut host);
+        assert_eq!(editor.text, "试试");
+        kb.refresh_candidates();
+        assert!(kb.candidates.iter().any(|c| c == "试试看"), "{:?}", kb.candidates);
+        // Typing anything else ends them.
+        type_text(&mut kb, "n", &mut editor);
+        kb.refresh_candidates();
+        assert!(!kb.candidates.iter().any(|c| c == "试试看"), "{:?}", kb.candidates);
     }
 
     #[test]

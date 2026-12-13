@@ -16,6 +16,10 @@ const LEXICON_ASSET: &str = "pinyin_lexicon.tsv";
 const SHORTCUTS_ASSET: &str = "pinyin_shortcuts.tsv";
 const CHENGYU_ASSET: &str = "pinyin_chengyu.tsv";
 const MAX_CHENGYU_CANDIDATES: usize = 12;
+const MAX_CONTINUATIONS: usize = 40;
+/// Cost given to hand-written phrases and idioms when ranking what may follow a word.
+const PHRASE_COST: f64 = 6.0;
+const IDIOM_COST: f64 = 12.0;
 const MAX_CANDIDATES: usize = 64;
 const MAX_KEY_LENGTH: usize = 30;
 /// Single characters shown before the words that start with the same pinyin.
@@ -69,6 +73,8 @@ pub struct PinyinEngine {
     chengyu_by_initials: BTreeMap<String, Vec<usize>>,
     /// Full toneless pinyin ("yifanfengshun") to an index into `chengyu`.
     chengyu_by_pinyin: BTreeMap<String, usize>,
+    /// Known words (Simplified, Traditional) to their cost, for suggesting what may follow a word.
+    words: [BTreeMap<String, f64>; 2],
 }
 
 impl PinyinEngine {
@@ -82,6 +88,7 @@ impl PinyinEngine {
             chengyu: Vec::new(),
             chengyu_by_initials: BTreeMap::new(),
             chengyu_by_pinyin: BTreeMap::new(),
+            words: [BTreeMap::new(), BTreeMap::new()],
         };
         engine.add_fallback_shortcuts();
         let shortcuts = &mut engine.shortcuts;
@@ -112,7 +119,54 @@ impl PinyinEngine {
         })?;
         engine.index_syllables();
         engine.index_abbreviations();
+        engine.index_words();
         Ok(engine)
+    }
+
+    /// Words by their text, so that what may follow a typed word can be looked up.
+    fn index_words(&mut self) {
+        let mut simplified = BTreeMap::new();
+        let mut traditional = BTreeMap::new();
+        let mut add = |s: &str, t: &str, cost: f64| {
+            if s.chars().count() >= 2 {
+                let cheaper = |map: &mut BTreeMap<String, f64>, word: &str| {
+                    let entry = map.entry(word.to_string()).or_insert(f64::MAX);
+                    *entry = entry.min(cost);
+                };
+                cheaper(&mut simplified, s);
+                cheaper(&mut traditional, t);
+            }
+        };
+        for entry in self.lexicon.values() {
+            // Words the corpus never saw would only add noise. Later candidates of a reading
+            // ("shiyong": 使用, 试用 …) are rarer than the first.
+            if entry.cost < log_corpus_size() - 1.0 {
+                for (i, (s, t)) in entry.simplified.iter().zip(&entry.traditional).take(5).enumerate() {
+                    add(s, t, entry.cost + 1.5 * i as f64);
+                }
+            }
+        }
+        for entry in self.shortcuts.values() {
+            for (s, t) in entry.simplified.iter().zip(&entry.traditional) {
+                add(s, t, PHRASE_COST);
+            }
+        }
+        for (s, t) in &self.chengyu {
+            add(s, t, IDIOM_COST);
+        }
+        self.words = [simplified, traditional];
+    }
+
+    /// Words that start with `text`, the most common first: what to suggest after `text` was typed
+    /// ("试" -> 试试, 试用, 试图 …). The words are complete, `text` included.
+    pub fn continuations(&self, text: &str, mode: ScriptMode) -> Vec<String> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        let map = &self.words[usize::from(mode == ScriptMode::Traditional)];
+        let mut found: Vec<(&String, f64)> = prefixed(map, text, text).map(|(word, cost)| (word, *cost)).collect();
+        found.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(b.0)));
+        found.into_iter().take(MAX_CONTINUATIONS).map(|(word, _)| word.clone()).collect()
     }
 
     fn index_syllables(&mut self) {

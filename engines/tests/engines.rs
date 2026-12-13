@@ -163,6 +163,21 @@ fn pinyin_chengyu_by_full_pinyin_and_first_letters() {
 }
 
 #[test]
+fn pinyin_suggests_words_that_follow() {
+    let pinyin = &all().pinyin;
+    let simplified = ScriptMode::Simplified;
+    let after_shi = pinyin.continuations("试", simplified);
+    for word in ["试试", "试用", "试图", "试验", "试一下"] {
+        assert!(after_shi.iter().any(|c| c == word), "{word} missing from {after_shi:?}");
+    }
+    assert!(!after_shi.iter().any(|c| c == "试"), "the word itself is not a continuation");
+    let after_shishi = pinyin.continuations("试试", simplified);
+    assert!(after_shishi.iter().any(|c| c == "试试看"), "{after_shishi:?}");
+    assert!(pinyin.continuations("試", ScriptMode::Traditional).iter().any(|c| c == "試試"));
+    assert!(pinyin.continuations("", simplified).is_empty());
+}
+
+#[test]
 fn pinyin_abbreviations_by_first_letters() {
     let pinyin = &all().pinyin;
     for (typed, expected) in [
